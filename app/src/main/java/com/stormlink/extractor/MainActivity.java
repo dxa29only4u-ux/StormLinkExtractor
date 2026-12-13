@@ -91,9 +91,9 @@ public class MainActivity extends Activity {
                 && "shadowhub".equals(data.getScheme()) && "liberar".equals(data.getHost())) {
             String game = data.getQueryParameter("g");
             String code = data.getQueryParameter("c");
-            callbackInfo.setText("Callback launcher diterima\\nGame: " + safe(game)
-                    + "\\nKode verifikasi: " + safe(code)
-                    + "\\n\\nCallback ini tidak berisi URL download atau tiket akses.");
+            callbackInfo.setText("Callback launcher diterima\nGame: " + safe(game)
+                    + "\nKode verifikasi: " + safe(code)
+                    + "\n\nCallback ini tidak berisi URL download atau tiket akses.");
             input.setText(data.toString());
             results.removeAllViews();
             addCard("Callback diterima — bukan URL download", "", data.toString());
@@ -104,7 +104,30 @@ public class MainActivity extends Activity {
         if (text == null && Intent.ACTION_PROCESS_TEXT.equals(intent.getAction()))
             text = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT) == null ? null :
                 intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT).toString();
-        if (text != null) { input.setText(text); parseInput(text); }
+        if (text != null) {
+            input.setText(text);
+            parseInput(text);
+            return;
+        }
+        autoLoadMediaFireClipboard();
+    }
+
+    // The modified launcher copies the final MediaFire URL before continuing its download.
+    // Read only that specific host when this app is opened; do not import unrelated clipboard text.
+    private void autoLoadMediaFireClipboard() {
+        ClipboardManager cm = (ClipboardManager)getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm == null || !cm.hasPrimaryClip() || cm.getPrimaryClip().getItemCount() == 0) return;
+        CharSequence value = cm.getPrimaryClip().getItemAt(0).coerceToText(this);
+        if (value == null) return;
+        String raw = value.toString();
+        Matcher matcher = Pattern.compile(
+                "https?://download[0-9]+\\\\.mediafire\\\\.com/[^\\\\s\\\"<>]+",
+                Pattern.CASE_INSENSITIVE).matcher(raw);
+        if (matcher.find()) {
+            input.setText(raw);
+            callbackInfo.setText("URL final MediaFire dimuat otomatis dari clipboard launcher.");
+            parseInput(raw);
+        }
     }
 
     private void pasteClipboard() {
@@ -128,7 +151,7 @@ public class MainActivity extends Activity {
                 if (isHttp(url)) addLink(item.optString("nome", "File " + (i+1)), item.optString("tam", ""), url);
             }
         } catch (Exception ignored) { }
-        Matcher m = Pattern.compile("https?://[^\\s\"<>]+", Pattern.CASE_INSENSITIVE).matcher(raw);
+        Matcher m = Pattern.compile("https?://[^\\\\s\\\"<>]+", Pattern.CASE_INSENSITIVE).matcher(raw);
         int n = 0;
         while (m.find()) {
             String url = m.group().replaceAll("[),.;]+$", "");

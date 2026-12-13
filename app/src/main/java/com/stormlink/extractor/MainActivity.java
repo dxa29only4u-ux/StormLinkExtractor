@@ -17,6 +17,7 @@ import java.util.regex.*;
 public class MainActivity extends Activity {
     private EditText input;
     private LinearLayout results;
+    private TextView callbackInfo;
     private final LinkedHashSet<String> links = new LinkedHashSet<>();
 
     @Override public void onCreate(Bundle state) {
@@ -37,6 +38,11 @@ public class MainActivity extends Activity {
         note.setTextSize(14);
         note.setPadding(0, 8, 0, 16);
         root.addView(note);
+
+        callbackInfo = new TextView(this);
+        callbackInfo.setTextSize(13);
+        callbackInfo.setPadding(0, 0, 0, 10);
+        root.addView(callbackInfo);
 
         input = new EditText(this);
         input.setHint("Tempel teks / JSON / link di sini");
@@ -80,6 +86,20 @@ public class MainActivity extends Activity {
 
     private void handleIntent(Intent intent) {
         if (intent == null) return;
+        android.net.Uri data = intent.getData();
+        if (Intent.ACTION_VIEW.equals(intent.getAction()) && data != null
+                && "shadowhub".equals(data.getScheme()) && "liberar".equals(data.getHost())) {
+            String game = data.getQueryParameter("g");
+            String code = data.getQueryParameter("c");
+            callbackInfo.setText("Callback launcher diterima\\nGame: " + safe(game)
+                    + "\\nKode verifikasi: " + safe(code)
+                    + "\\n\\nCallback ini tidak berisi URL download atau tiket akses.");
+            input.setText(data.toString());
+            results.removeAllViews();
+            addCard("Callback diterima — bukan URL download", "", data.toString());
+            toast("Callback terbaca. URL download tidak ada di dalamnya.");
+            return;
+        }
         String text = intent.getStringExtra(Intent.EXTRA_TEXT);
         if (text == null && Intent.ACTION_PROCESS_TEXT.equals(intent.getAction()))
             text = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT) == null ? null :
@@ -116,6 +136,8 @@ public class MainActivity extends Activity {
         }
         if (links.isEmpty()) toast("Tidak ditemukan URL HTTP/HTTPS.");
     }
+
+    private String safe(String value) { return value == null || value.isEmpty() ? "(tidak ada)" : value; }
 
     private boolean isHttp(String s) { return s != null && (s.startsWith("https://") || s.startsWith("http://")); }
     private void addLink(String name, String size, String url) {

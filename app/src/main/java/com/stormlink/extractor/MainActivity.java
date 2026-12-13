@@ -89,7 +89,7 @@ public class MainActivity extends Activity {
             }
             ClipboardManager cm = (ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
             if (cm != null) {
-                cm.setPrimaryClip(ClipData.newPlainText("Storm links", String.join("\\n", links)));
+                cm.setPrimaryClip(ClipData.newPlainText("Storm links", String.join("\n", links)));
                 toast("Semua link disalin.");
             }
         });
@@ -218,7 +218,7 @@ public class MainActivity extends Activity {
 
     private void addCard(String name, String size, String url) {
         TextView label = new TextView(this);
-        label.setText(name + (size.isEmpty() ? "" : " • " + size) + "\\n" + url);
+        label.setText(name + (size.isEmpty() ? "" : " • " + size) + "\n" + url);
         label.setTextSize(14);
         label.setPadding(12, 14, 12, 8);
         results.addView(label);

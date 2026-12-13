@@ -11,17 +11,35 @@ import android.view.View;
 import android.widget.*;
 import org.json.JSONArray;
 import org.json.JSONObject;
-import java.util.*;
-import java.util.regex.*;
+import java.util.LinkedHashSet;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class MainActivity extends Activity {
+    private static final Pattern URL_PATTERN =
+            Pattern.compile("https?://[^\\s\\\"<>]+", Pattern.CASE_INSENSITIVE);
+    private static final Pattern MEDIAFIRE_PATTERN =
+            Pattern.compile("https?://download[0-9]+\\.mediafire\\.com/[^\\s\\\"<>]+",
+                    Pattern.CASE_INSENSITIVE);
+
     private EditText input;
     private LinearLayout results;
-    private TextView callbackInfo;
+    private TextView status;
     private final LinkedHashSet<String> links = new LinkedHashSet<>();
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        buildUi();
+        handleIntent(getIntent());
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleIntent(intent);
+    }
+
+    private void buildUi() {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(24, 28, 24, 24);
@@ -34,37 +52,46 @@ public class MainActivity extends Activity {
         root.addView(title);
 
         TextView note = new TextView(this);
-        note.setText("Tempel teks, JSON katalog, atau URL yang dibagikan dari launcher resmi.");
+        note.setText("Terima URL melalui Share atau tombol Tempel. APK asli tidak membagikan URL secara otomatis kecuali pembuat launcher menambahkan fitur ekspor.");
         note.setTextSize(14);
-        note.setPadding(0, 8, 0, 16);
+        note.setPadding(0, 8, 0, 12);
         root.addView(note);
 
-        callbackInfo = new TextView(this);
-        callbackInfo.setTextSize(13);
-        callbackInfo.setPadding(0, 0, 0, 10);
-        root.addView(callbackInfo);
+        status = new TextView(this);
+        status.setText("Menunggu URL. Buka aplikasi ini setelah menyalin link, atau gunakan menu Share.");
+        status.setTextSize(13);
+        status.setPadding(0, 0, 0, 10);
+        root.addView(status);
 
         input = new EditText(this);
         input.setHint("Tempel teks / JSON / link di sini");
-        input.setMinLines(5);
+        input.setMinLines(4);
         input.setGravity(48);
         root.addView(input, new LinearLayout.LayoutParams(-1, -2));
 
         LinearLayout buttons = new LinearLayout(this);
-        Button parse = new Button(this); parse.setText("Cari link");
+        Button parse = new Button(this);
+        parse.setText("Cari link");
         parse.setOnClickListener(v -> parseInput(input.getText().toString()));
-        Button paste = new Button(this); paste.setText("Tempel");
+        Button paste = new Button(this);
+        paste.setText("Tempel");
         paste.setOnClickListener(v -> pasteClipboard());
         buttons.addView(parse, new LinearLayout.LayoutParams(0, -2, 1));
         buttons.addView(paste, new LinearLayout.LayoutParams(0, -2, 1));
         root.addView(buttons);
 
-        Button copyAll = new Button(this); copyAll.setText("Salin semua link");
+        Button copyAll = new Button(this);
+        copyAll.setText("Salin semua link");
         copyAll.setOnClickListener(v -> {
-            if (links.isEmpty()) { toast("Belum ada link."); return; }
+            if (links.isEmpty()) {
+                toast("Belum ada link.");
+                return;
+            }
             ClipboardManager cm = (ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
-            cm.setPrimaryClip(ClipData.newPlainText("Storm links", String.join("\n", links)));
-            toast("Semua link disalin.");
+            if (cm != null) {
+                cm.setPrimaryClip(ClipData.newPlainText("Storm links", String.join("\\n", links)));
+                toast("Semua link disalin.");
+            }
         });
         root.addView(copyAll);
 
@@ -74,111 +101,145 @@ public class MainActivity extends Activity {
         scroll.addView(results);
         root.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
-
-        handleIntent(getIntent());
-    }
-
-    @Override protected void onNewIntent(Intent intent) {
-        super.onNewIntent(intent);
-        setIntent(intent);
-        handleIntent(intent);
     }
 
     private void handleIntent(Intent intent) {
-        if (intent == null) return;
-        android.net.Uri data = intent.getData();
-        if (Intent.ACTION_VIEW.equals(intent.getAction()) && data != null
-                && "shadowhub".equals(data.getScheme()) && "liberar".equals(data.getHost())) {
-            String game = data.getQueryParameter("g");
-            String code = data.getQueryParameter("c");
-            callbackInfo.setText("Callback launcher diterima\nGame: " + safe(game)
-                    + "\nKode verifikasi: " + safe(code)
-                    + "\n\nCallback ini tidak berisi URL download atau tiket akses.");
-            input.setText(data.toString());
-            results.removeAllViews();
-            addCard("Callback diterima — bukan URL download", "", data.toString());
-            toast("Callback terbaca. URL download tidak ada di dalamnya.");
+        if (intent == null) {
+            loadMediaFireClipboard();
             return;
         }
-        String text = intent.getStringExtra(Intent.EXTRA_TEXT);
-        if (text == null && Intent.ACTION_PROCESS_TEXT.equals(intent.getAction()))
-            text = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT) == null ? null :
-                intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT).toString();
-        if (text != null) {
+
+        String action = intent.getAction();
+        String text = null;
+
+        if (Intent.ACTION_SEND.equals(action)) {
+            CharSequence shared = intent.getCharSequenceExtra(Intent.EXTRA_TEXT);
+            if (shared != null) text = shared.toString();
+        } else if (Intent.ACTION_PROCESS_TEXT.equals(action)) {
+            CharSequence selected = intent.getCharSequenceExtra(Intent.EXTRA_PROCESS_TEXT);
+            if (selected != null) text = selected.toString();
+        }
+
+        if (text != null && !text.trim().isEmpty()) {
             input.setText(text);
+            status.setText("Teks diterima melalui Android Share.");
             parseInput(text);
-            return;
+        } else {
+            loadMediaFireClipboard();
         }
-        autoLoadMediaFireClipboard();
     }
 
-    // The modified launcher copies the final MediaFire URL before continuing its download.
-    // Read only that specific host when this app is opened; do not import unrelated clipboard text.
-    private void autoLoadMediaFireClipboard() {
+    // Clipboard is read only while this activity is open in the foreground.
+    private void loadMediaFireClipboard() {
         ClipboardManager cm = (ClipboardManager)getSystemService(Context.CLIPBOARD_SERVICE);
-        if (cm == null || !cm.hasPrimaryClip() || cm.getPrimaryClip().getItemCount() == 0) return;
+        if (cm == null || !cm.hasPrimaryClip() || cm.getPrimaryClip().getItemCount() == 0) {
+            status.setText("Clipboard kosong. Salin URL terlebih dahulu, lalu tekan Tempel.");
+            return;
+        }
+
         CharSequence value = cm.getPrimaryClip().getItemAt(0).coerceToText(this);
         if (value == null) return;
+
         String raw = value.toString();
-        Matcher matcher = Pattern.compile(
-                "https?://download[0-9]+\\.mediafire\\.com/[^\\s\"<>]+",
-                Pattern.CASE_INSENSITIVE).matcher(raw);
+        Matcher matcher = MEDIAFIRE_PATTERN.matcher(raw);
         if (matcher.find()) {
             input.setText(raw);
-            callbackInfo.setText("URL final MediaFire dimuat otomatis dari clipboard launcher.");
+            status.setText("URL MediaFire ditemukan di clipboard.");
             parseInput(raw);
+        } else {
+            status.setText("Tidak ada URL MediaFire di clipboard. Tekan Tempel untuk memeriksa teks.");
         }
     }
 
     private void pasteClipboard() {
         ClipboardManager cm = (ClipboardManager)getSystemService(Context.CLIPBOARD_SERVICE);
-        if (cm != null && cm.hasPrimaryClip() && cm.getPrimaryClip().getItemCount() > 0) {
-            CharSequence t = cm.getPrimaryClip().getItemAt(0).coerceToText(this);
-            input.setText(t); parseInput(t.toString());
-        } else toast("Clipboard kosong.");
+        if (cm == null || !cm.hasPrimaryClip() || cm.getPrimaryClip().getItemCount() == 0) {
+            toast("Clipboard kosong.");
+            return;
+        }
+        CharSequence value = cm.getPrimaryClip().getItemAt(0).coerceToText(this);
+        String raw = value == null ? "" : value.toString();
+        input.setText(raw);
+        status.setText("Teks ditempel dari clipboard.");
+        parseInput(raw);
     }
 
     private void parseInput(String raw) {
-        links.clear(); results.removeAllViews();
-        if (raw == null || raw.trim().isEmpty()) { toast("Masukkan teks atau JSON."); return; }
+        links.clear();
+        results.removeAllViews();
+
+        if (raw == null || raw.trim().isEmpty()) {
+            toast("Masukkan teks atau JSON.");
+            return;
+        }
+
         try {
             JSONObject obj = new JSONObject(raw);
             JSONArray arr = obj.optJSONArray("arquivos");
-            if (arr != null) for (int i=0; i<arr.length(); i++) {
-                JSONObject item = arr.optJSONObject(i);
-                if (item == null) continue;
-                String url = item.optString("pagina", "");
-                if (isHttp(url)) addLink(item.optString("nome", "File " + (i+1)), item.optString("tam", ""), url);
+            if (arr != null) {
+                for (int i = 0; i < arr.length(); i++) {
+                    JSONObject item = arr.optJSONObject(i);
+                    if (item == null) continue;
+                    String url = item.optString("pagina", "");
+                    if (isHttp(url)) {
+                        addLink(item.optString("nome", "File " + (i + 1)),
+                                item.optString("tam", ""), url);
+                    }
+                }
             }
-        } catch (Exception ignored) { }
-        Matcher m = Pattern.compile("https?://[^\\s\"<>]+", Pattern.CASE_INSENSITIVE).matcher(raw);
-        int n = 0;
-        while (m.find()) {
-            String url = m.group().replaceAll("[),.;]+$", "");
-            if (isHttp(url) && links.add(url)) addCard("Link " + (++n), "", url);
+        } catch (Exception ignored) {
+            // The input may be plain text rather than JSON.
         }
-        if (links.isEmpty()) toast("Tidak ditemukan URL HTTP/HTTPS.");
+
+        Matcher matcher = URL_PATTERN.matcher(raw);
+        int index = 0;
+        while (matcher.find()) {
+            String url = matcher.group().replaceAll("[),.;]+$", "");
+            if (isHttp(url) && links.add(url)) {
+                addCard("Link " + (++index), "", url);
+            }
+        }
+
+        if (links.isEmpty()) {
+            status.setText("Tidak ditemukan URL HTTP/HTTPS.");
+            toast("Tidak ditemukan URL HTTP/HTTPS.");
+        } else {
+            status.setText(links.size() + " URL ditemukan.");
+        }
     }
 
-    private String safe(String value) { return value == null || value.isEmpty() ? "(tidak ada)" : value; }
+    private boolean isHttp(String value) {
+        return value != null && (value.startsWith("https://") || value.startsWith("http://"));
+    }
 
-    private boolean isHttp(String s) { return s != null && (s.startsWith("https://") || s.startsWith("http://")); }
     private void addLink(String name, String size, String url) {
         if (links.add(url)) addCard(name, size, url);
     }
+
     private void addCard(String name, String size, String url) {
         TextView label = new TextView(this);
-        label.setText(name + (size.isEmpty() ? "" : " • " + size) + "\n" + url);
-        label.setTextSize(14); label.setPadding(12, 14, 12, 8);
+        label.setText(name + (size.isEmpty() ? "" : " • " + size) + "\\n" + url);
+        label.setTextSize(14);
+        label.setPadding(12, 14, 12, 8);
         results.addView(label);
-        Button copy = new Button(this); copy.setText("Salin link");
+
+        Button copy = new Button(this);
+        copy.setText("Salin link");
         copy.setOnClickListener(v -> {
-            ((ClipboardManager)getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("URL", url));
-            toast("Link disalin.");
+            ClipboardManager cm = (ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null) {
+                cm.setPrimaryClip(ClipData.newPlainText("URL", url));
+                toast("Link disalin.");
+            }
         });
         results.addView(copy);
-        View line = new View(this); line.setBackgroundColor(0xFFDDDDDD);
+
+        View line = new View(this);
+        line.setBackgroundColor(0xFFDDDDDD);
         results.addView(line, new LinearLayout.LayoutParams(-1, 1));
     }
-    private void toast(String s) { Toast.makeText(this, s, Toast.LENGTH_SHORT).show(); }
+
+    private void toast(String message) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+    }
 }

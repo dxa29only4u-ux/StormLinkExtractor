@@ -128,7 +128,7 @@ public class MainActivity extends Activity {
                 if (isHttp(url)) addLink(item.optString("nome", "File " + (i+1)), item.optString("tam", ""), url);
             }
         } catch (Exception ignored) { }
-        Matcher m = Pattern.compile("https?://[^\\s\\"<>]+", Pattern.CASE_INSENSITIVE).matcher(raw);
+        Matcher m = Pattern.compile("https?://[^\\s\"<>]+", Pattern.CASE_INSENSITIVE).matcher(raw);
         int n = 0;
         while (m.find()) {
             String url = m.group().replaceAll("[),.;]+$", "");
